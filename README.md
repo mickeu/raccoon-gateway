@@ -4,7 +4,7 @@
 
 - Bundle ID：`com.mickeu.raccoongw`，显示名 `Raccoon · 网关`
 - 版本：`1.0.0`，构建号沿用源码里的 `CFBundleVersion`（本次交付构建为 `84`）
-- 交付形态：**源码**，不签名、不安装、不含任何账号数据
+- 交付形态：**源码**，不签名、不安装
 
 ---
 
@@ -55,8 +55,6 @@ python3 scripts/pack_app.py out/RaccoonGateway.app out/RaccoonGateway.app.zip
 - c-archive 产出的归档没有符号索引，脚本会用 `llvm-ranlib` 补索引，否则 `ld64.lld` 找不到 `WBG_*`。
 - 链接顺序固定：目标文件 → 静态库 → framework → 系统库。顺序错会报几百行 undefined symbols。
 - `-fmodules` 不要开：Linux 上的 clang 读新版 iOS SDK 的 modulemap 会失败，纯 `#import` 正常。
-- 想消除构建机路径：给 `GOFLAGS` 加 `-trimpath`，并把 `IOS_SDK` 指向不含个人目录的路径
-  （例如 `/sdk` 软链），否则绝对路径会进 `__go_buildinfo`。
 
 ## 运行
 
