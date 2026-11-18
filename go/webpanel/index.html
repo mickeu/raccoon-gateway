@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)">
+<title>小浣熊 · 控制台</title>
+<link rel="manifest" href="/panel/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/panel/apple-touch-icon.png">
+<link rel="stylesheet" href="/panel/app.css?v=82">
+</head>
+<body>
+
+<header class="appbar">
+  <div class="appbar-row">
+    <button class="icon-btn menu" id="btnMenu" title="菜单">☰</button>
+    <h1 id="pageTitle">概览</h1>
+    <span class="chip mute" id="chipGateway">连接中</span>
+    <span class="chip" id="chipSigned">—</span>
+    <span class="chip live" id="chipLive">实时</span>
+    <button class="icon-btn" id="btnRefresh" title="刷新">⟳</button>
+  </div>
+</header>
+
+<div class="drawer-mask" id="drawerMask"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div class="drawer-logo">🐾</div>
+    <div>
+      <div class="drawer-title">小浣熊控制台</div>
+      <div class="drawer-sub" id="drawerSub">18 个账号 · 轮询</div>
+    </div>
+  </div>
+  <nav class="drawer-nav" id="drawerNav">
+    <div class="grp">监控</div>
+    <button class="ditem active" data-view="overview"><span class="di">◎</span><span class="dt">概览</span><span class="dd">实时消耗与趋势</span></button>
+    <button class="ditem" data-view="accounts"><span class="di">▤</span><span class="dt">账号</span><span class="dd">余额 / 签到 / 累计消耗</span></button>
+    <button class="ditem" data-view="usage"><span class="di">▦</span><span class="dt">用量</span><span class="dd">按日与按模型</span></button>
+    <button class="ditem" data-view="models"><span class="di">◈</span><span class="dt">模型</span><span class="dd">倍率与可用性</span></button>
+    <div class="grp">记录</div>
+    <button class="ditem" data-view="bills"><span class="di">≡</span><span class="dt">流水</span><span class="dd">积分变动明细</span></button>
+    <button class="ditem" data-view="logs"><span class="di">⌘</span><span class="dt">日志</span><span class="dd">网关运行记录</span></button>
+  </nav>
+  <div class="drawer-foot" id="drawerFoot"></div>
+</aside>
+
+<main>
+  <!-- 概览 -->
+  <section class="view active" id="view-overview">
+    <div class="stats" id="stats"></div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>今日用量趋势</h2>
+        <span class="sub" id="trendSub"></span>
+      </div>
+      <canvas id="trendCanvas" height="150"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>近 7 日</h2>
+        <span class="sub">请求数 / 积分</span>
+      </div>
+      <div class="scroll-x">
+        <table class="tbl" id="recentTable">
+          <thead><tr><th>日期</th><th class="num">请求</th><th class="num">积分</th><th class="num">Tokens</th></tr></thead>
+          <tbody><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 账号 -->
+  <section class="view" id="view-accounts">
+    <div class="toolbar">
+      <input type="search" id="acctSearch" placeholder="搜索手机号后缀">
+      <select id="acctSort">
+        <option value="idx">默认顺序</option>
+        <option value="points_desc">积分高→低</option>
+        <option value="points_asc">积分低→高</option>
+        <option value="usage_desc">今日积分消耗多→少</option>
+        <option value="calls_desc">今日请求多→少</option>
+      </select>
+      <button class="btn primary mini" id="btnCheckinAll">全部签到</button>
+    </div>
+    <div id="acctList" class="empty">加载中…</div>
+  </section>
+
+  <!-- 用量 -->
+  <section class="view" id="view-usage">
+    <div class="toolbar">
+      <select id="usageRange">
+        <option value="today">今天</option>
+        <option value="24h">近 24 小时</option>
+        <option value="3d" selected>近 3 天</option>
+        <option value="7d">近 7 天</option>
+        <option value="30d">近 30 天</option>
+        <option value="all">全部历史</option>
+      </select>
+      <button class="btn mini" id="btnUsageReload">刷新</button>
+    </div>
+
+    <div class="grid-2">
+      <div class="stat2"><div class="k">请求总数</div><div class="v" id="uReq">—</div></div>
+      <div class="stat2"><div class="k">成功 / 失败</div><div class="v"><span class="ok" id="uOk">—</span> / <span class="bad" id="uFail">—</span></div></div>
+      <div class="stat2"><div class="k">Tokens 总量</div><div class="v" id="uTok">—</div></div>
+      <div class="stat2"><div class="k">平均延迟</div><div class="v" id="uLat">—</div></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Token 吞吐趋势</h2><span class="sub" id="trendSub2"></span></div>
+      <canvas id="trendCanvas2" height="150"></canvas>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>模型分布</h2><span class="sub">调用 · Tokens · 失败</span></div>
+      <div class="scroll-x">
+        <table class="tbl" id="modelTbl">
+          <thead><tr><th>模型</th><th class="num">调用</th><th class="num">Prompt</th><th class="num">Completion</th><th class="num">失败</th></tr></thead>
+          <tbody><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>账号分布</h2><span class="sub">按调用次数</span></div>
+      <div class="scroll-x">
+        <table class="tbl" id="acctTbl">
+          <thead><tr><th>账号</th><th class="num">调用</th><th class="num">Tokens</th><th class="num">积分</th></tr></thead>
+          <tbody><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>按时间段明细</h2><span class="sub" id="bucketSub"></span></div>
+      <div class="scroll-x">
+        <table class="tbl" id="bucketTbl">
+          <thead><tr><th>时间段</th><th class="num">调用</th><th class="num">Prompt</th><th class="num">Completion</th><th class="num">失败</th></tr></thead>
+          <tbody><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="muted-note">本地用量统计始于网关首次记录（<span id="uFirst">—</span>），共 <span id="uRows">—</span> 条记录，库 <span id="uDb">—</span> KB。bills 接口仅保留近 ~3 天流水，但本统计来自网关实际转发记录，无此限制。</div>
+  </section>
+
+  <!-- 模型 -->
+  <section class="view" id="view-models">
+    <div class="toolbar">
+      <input type="search" id="modelSearch" placeholder="搜索模型">
+      <select id="modelSort">
+        <option value="rate_asc">倍率低→高</option>
+        <option value="rate_desc">倍率高→低</option>
+        <option value="usage_desc">用量多→少</option>
+        <option value="name">名称</option>
+      </select>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>模型清单</h2><span class="sub" id="modelSub"></span></div>
+      <div class="scroll-x">
+        <table class="tbl" id="modelTable">
+          <thead><tr><th>模型</th><th class="num">倍率</th><th class="num">请求</th><th class="num">Tokens</th><th class="num">积分</th></tr></thead>
+          <tbody><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 流水 -->
+  <section class="view" id="view-bills">
+    <div class="toolbar">
+      <select id="billAcct"><option value="">选择账号</option></select>
+      <button class="btn mini" id="btnBillReload">拉取</button>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>积分流水</h2><span class="sub" id="billSub"></span></div>
+      <div class="scroll-x">
+        <table class="tbl" id="billTable">
+          <thead><tr><th>时间</th><th>事件</th><th class="num">积分</th></tr></thead>
+          <tbody><tr><td colspan="3" class="empty">选择账号后拉取</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section class="view" id="view-logs">
+    <div class="toolbar">
+      <button class="btn mini" id="btnLogReload">刷新</button>
+      <span class="sub" id="logSub"></span>
+    </div>
+    <div class="card"><div class="logbox" id="logbox">加载中…</div></div>
+  </section>
+</main>
+
+<div class="sheet" id="sheet">
+  <div class="sheet-body">
+    <div class="sheet-head">
+      <h3 id="sheetTitle">详情</h3>
+      <button class="icon-btn" id="sheetClose">✕</button>
+    </div>
+    <div id="sheetContent"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="/panel/app.js?v=82"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+out/
+dist/
+*.a
+*.o
+*.log
+*.tmp
+.DS_Store
+config.json
+accounts.json
+tokens.json
+api.key
+usage.db
+checkin-state.json
+data/

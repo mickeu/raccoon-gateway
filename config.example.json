@@ -1,0 +1,8 @@
+{
+  "listen": "127.0.0.1:17867",
+  "api_key": "raccoon-local",
+  "nation": "86",
+  "password": "",
+  "max_attempts": 3,
+  "auto_start": true
+}

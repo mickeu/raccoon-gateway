@@ -1,0 +1,27 @@
+package main
+/*
+#include <stdint.h>
+*/
+import "C"
+import (
+    "errors"
+    "sync"
+)
+var stubMu sync.Mutex
+var stubError string
+var stubState int
+func LastErrorText() string { stubMu.Lock(); defer stubMu.Unlock(); return stubError }
+func State() int { stubMu.Lock(); defer stubMu.Unlock(); return stubState }
+func CurrentGeneration() uint64 { return 41 }
+func Start(string,int) error {
+    stubMu.Lock(); defer stubMu.Unlock()
+    stubError="isolated start failure"
+    return errors.New(stubError)
+}
+func Stop() { stubMu.Lock(); stubState=0; stubMu.Unlock() }
+func currentPort() int { return 0 }
+func UptimeSeconds() int64 { return 0 }
+func AttachLog(int) {}
+func logf(string,...any) {}
+func bridgeString(p *C.char) string { return C.GoString(p) }
+func bridgeStart() int { p:=C.CString("unused"); defer WBG_Free(p); return int(WBG_Start(p,0)) }

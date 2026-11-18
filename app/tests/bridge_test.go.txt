@@ -1,0 +1,45 @@
+package main
+
+import (
+    "sync"
+    "testing"
+)
+
+func TestOwnedErrorAllocations(t *testing.T) {
+    for _, message := range []string{"", "isolated start failure", "中文错误"} {
+        stubMu.Lock(); stubError=message; stubMu.Unlock()
+        for i:=0; i<10000; i++ {
+            a,b:=WBG_LastError(),WBG_LastError()
+            if a==b { t.Fatal("two live allocations alias") }
+            if bridgeString(a)!=message || bridgeString(b)!=message { t.Fatal("wrong error") }
+            WBG_Free(a)
+            if bridgeString(b)!=message { t.Fatal("free invalidated independent allocation") }
+            WBG_Free(b)
+        }
+    }
+}
+func TestConcurrentErrorAllocations(t *testing.T) {
+    var wg sync.WaitGroup
+    for g:=0;g<16;g++ {
+        wg.Add(1)
+        go func(){ defer wg.Done(); for i:=0;i<10000;i++ {
+            p:=WBG_LastError(); _=bridgeString(p); WBG_Free(p)
+        }}()
+    }
+    wg.Wait()
+}
+func TestBridgeStateAndFailedStart(t *testing.T) {
+    if uint64(WBG_RuntimeGeneration()) != 41 { t.Fatal("runtime generation ABI") }
+    if bridgeStart() != 0 { t.Fatal("failure must return zero") }
+    p:=WBG_LastError()
+    if bridgeString(p)!="isolated start failure" { t.Fatal("start failure text") }
+    WBG_Free(p)
+    p=WBG_LastError(); WBG_Free(p)
+    for i:=0;i<4;i++ {
+        stubMu.Lock(); stubState=i; stubMu.Unlock()
+        if int(WBG_State())!=i { t.Fatalf("state %d collapsed",i) }
+    }
+    WBG_Stop()
+    if WBG_State()!=0 { t.Fatal("stopped state") }
+    WBG_Free(nil)
+}
