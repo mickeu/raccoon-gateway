@@ -7,6 +7,7 @@
 #import "WBRunCoordinator.h"
 #import "WBAudioKeepAlive.h"
 #import "WBStatusViewController.h"
+#import "WBClaimRunner.h"
 
 @interface WBAppDelegate ()
 @property (nonatomic, assign) UIBackgroundTaskIdentifier bgTask;
@@ -57,6 +58,8 @@ static NSString *const kWBDirtyExitAtKey = @"wb.launch.dirtyAt";
     [[WBRunCoordinator shared] beginWithAutoStart:!launchStop];
     // 5. 刷新状态（VC 在 viewDidAppear 里也会刷新一次）。
     [vc refreshStatus];
+    // 需要验证码的每日积分领取交给 WebView 跑。
+    [WBClaimRunner start];
     return YES;
 }
 

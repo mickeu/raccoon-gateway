@@ -18,15 +18,17 @@ import (
 
 // 签到状态落盘：既避免重启后重复打扰上游，也用来判断今天谁漏了。
 type checkinRecord struct {
-	Date    string             `json:"date"`
-	Signed  []string           `json:"signed"` // stable account IDs; legacy phone values are accepted
-	Failed  []string           `json:"failed"`
-	At      string             `json:"at"`
-	Errors  map[string]string  `json:"errors,omitempty"`
-	Manual  []string           `json:"manual,omitempty"`  // 今日需人工过验证码领取
-	Settled []string           `json:"settled,omitempty"` // 今日上游说没额度/已领，无需再动
-	Claimed map[string]float64 `json:"claimed,omitempty"` // 今日实际领到的积分
-	Probe   string             `json:"probe,omitempty"`   // "manual" = 验证码闸门已确认，当天别再试
+	Date     string             `json:"date"`
+	Signed   []string           `json:"signed"` // stable account IDs; legacy phone values are accepted
+	Failed   []string           `json:"failed"`
+	At       string             `json:"at"`
+	Errors   map[string]string  `json:"errors,omitempty"`
+	Manual   []string           `json:"manual,omitempty"`   // 今日需人工过验证码领取
+	Settled  []string           `json:"settled,omitempty"`  // 今日上游说没额度/已领，无需再动
+	Worker   string             `json:"worker,omitempty"`   // 领取器版本，换了版本要重判闸门
+	Attempts map[string]int     `json:"attempts,omitempty"` // 今日每号试过的次数
+	Claimed  map[string]float64 `json:"claimed,omitempty"`  // 今日实际领到的积分
+	Probe    string             `json:"probe,omitempty"`    // "manual" = 验证码闸门已确认，当天别再试
 }
 
 var (
@@ -82,6 +84,15 @@ func normalizeCheckinIDs(r checkinRecord) checkinRecord {
 			out.Settled = append(out.Settled, id)
 		}
 	}
+	if len(out.Attempts) > 0 {
+		m := map[string]int{}
+		for id, n := range out.Attempts {
+			if nid := toID(id); nid != "" && n > m[nid] {
+				m[nid] = n
+			}
+		}
+		out.Attempts = m
+	}
 	if len(out.Claimed) > 0 {
 		kept := map[string]float64{}
 		for id, pts := range out.Claimed {
@@ -103,6 +114,16 @@ func loadCheckin() {
 	}
 	var r checkinRecord
 	if json.Unmarshal(b, &r) == nil {
+		// 旧版只会走 HTTP，「manual」是那个结论。现在多了 WebView 这条路，
+		// 旧结论作废，当天重新判定一次（只多一次探测）。
+		marker := claimWorkerMarker()
+		if r.Probe == "manual" || (marker != "" && r.Worker != marker) {
+			r.Probe = ""
+			r.Manual = nil
+		}
+		if marker != "" {
+			r.Worker = marker
+		}
 		ckMu.Lock()
 		ckLast = normalizeCheckinIDs(r)
 		ckMu.Unlock()
@@ -200,6 +221,18 @@ func saveCheckin(r checkinRecord) error {
 	}
 	if r.Probe == "" && ckLast.Date == r.Date {
 		r.Probe = ckLast.Probe
+	}
+	if ckLast.Date == r.Date && len(ckLast.Attempts) > 0 {
+		merged := map[string]int{}
+		for id, n := range ckLast.Attempts {
+			merged[id] = n
+		}
+		for id, n := range r.Attempts {
+			if n > merged[id] {
+				merged[id] = n
+			}
+		}
+		r.Attempts = merged
 	}
 	if len(r.Errors) == 0 {
 		r.Errors = nil
@@ -329,10 +362,15 @@ func claimedByIncome(id string) bool {
 func checkinClaim(ctx context.Context, token string) claimOutcome {
 	d := bjNow().Format("2006-01-02")
 	ckMu.Lock()
-	gated := ckLast.Date == d && ckLast.Probe == "manual"
+	probe := ckLast.Probe
+	if ckLast.Date != d {
+		probe = ""
+	}
 	ckMu.Unlock()
-	if gated {
-		return claimOutcome{State: claimManual, Msg: "今日需人工领取（验证码）"}
+	_ = probe
+	// 宿主有 WebView 就直接交给它：HTTP 那条必定被验证码挡回，省一次请求。
+	if probe == "web_ok" || nativeClaimAvailable() {
+		return claimOutcome{State: claimManual, Msg: "交给 WebView 领取"}
 	}
 	return claimDaily(ctx, token)
 }
@@ -380,7 +418,7 @@ func checkinAccount(ctx context.Context, p *Pool, phone string) (result error) {
 		return nil
 	}
 	// 领取失败会每 10 分钟重来一次；一天撞两次上游就够了，别把 18 个号刷成风控目标。
-	if claimTryCount(day, id) >= 2 {
+	if attemptCount(id) >= claimMaxAttempts {
 		return nil
 	}
 	p.mu.Lock()
@@ -391,10 +429,18 @@ func checkinAccount(ctx context.Context, p *Pool, phone string) (result error) {
 	}
 	tok, err := p.token(ctx, phone)
 	out := claimOutcome{State: claimFailed}
+	usedNative := false
 	if err == nil {
 		// setting_info 照旧踩一脚：老账号、部分端上它仍会自动发放。
 		if err = checkinOne(ctx, tok); err == nil {
 			out = checkinClaim(ctx, tok)
+			// HTTP 直接被验证码拦下时，让宿主 WebView 走真实页面领取。
+			if out.State == claimManual {
+				if res, ok := nativeClaim(ctx, id, phone, tok); ok {
+					usedNative = true
+					out = res
+				}
+			}
 		}
 	}
 	rec := checkinRecord{Date: day, At: bjNow().Format("15:04:05")}
@@ -405,21 +451,28 @@ func checkinAccount(ctx context.Context, p *Pool, phone string) (result error) {
 	case out.State == claimGranted:
 		rec.Signed = []string{id}
 		rec.Claimed = map[string]float64{id: out.Points}
+		if usedNative {
+			rec.Probe = "web_ok"
+		}
 		logf("领取 %s +%.0f 分", maskPhone(phone), out.Points)
 	case out.State == claimManual:
 		rec.Manual = []string{id}
 		rec.Errors = map[string]string{id: clip(out.Msg, 140)}
-		rec.Probe = "manual"
+		rec.Probe = "web_failed"
 		logf("领取 %s 需验证码：%s", maskPhone(phone), clip(out.Msg, 60))
 	case out.State == claimFailed:
 		rec.Failed = []string{id}
 		rec.Errors = map[string]string{id: clip(out.Msg, 140)}
+		if usedNative {
+			// WebView 也过不去：今天到此为止，别让 18 个号各耗 90 秒。
+			rec.Probe = "web_failed"
+		}
 		logf("领取 %s 失败：%s", maskPhone(phone), clip(out.Msg, 80))
 	default: // already：上游说今天没额度/已领，别再重试
 		rec.Settled = []string{id}
 	}
 	if err == nil && out.State == claimFailed {
-		claimTryBump(day, id)
+		rec.Attempts = map[string]int{id: attemptCount(id) + 1}
 	}
 	if saveErr := saveCheckin(rec); saveErr != nil {
 		return fmt.Errorf("checkin persistence: %w", saveErr)
@@ -518,4 +571,17 @@ func checkinStatus() map[string]any {
 		"resolved": len(missing) == 0,
 		"ok":       len(missing) == 0 && len(needs) == 0,
 	}
+}
+
+const claimMaxAttempts = 3
+
+// 今日该号已试过的领取次数（落盘，重启不丢）。
+func attemptCount(id string) int {
+	d := bjNow().Format("2006-01-02")
+	ckMu.Lock()
+	defer ckMu.Unlock()
+	if ckLast.Date != d {
+		return 0
+	}
+	return ckLast.Attempts[id]
 }
