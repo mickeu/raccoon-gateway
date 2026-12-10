@@ -74,9 +74,13 @@ async function loadOverview() {
     $('#chipGateway').textContent = '在线';
     const ck = ov.checkin || {};
     const miss = (ck.missing || []).length;
+    const need = ck.manual || 0;
     $('#chipSigned').className = 'chip ' + (ck.done ? 'ok' : 'bad');
-    $('#chipSigned').textContent = ck.done ? '今日已签到' + (ck.total ? ' ' + ck.signed + '/' + ck.total : '')
-                                           : (miss ? '漏签 ' + miss : '未签到');
+    $('#chipSigned').textContent = ck.done
+      ? (ck.signed >= (ck.total || 0) ? '今日已领取 ' + ck.signed + '/' + ck.total
+        : ck.settled ? '今日无待领额度' : '今日已处理 ' + ck.signed + '/' + ck.total)
+      : need ? '待手动领取 ' + need + (ck.total ? ' /' + ck.total : '')
+      : (miss ? '未领取 ' + miss : '未领取');
     return true;
   } catch (e) {
     if (e.message !== 'unauth') {
@@ -224,7 +228,7 @@ function renderAccounts() {
       </div>
       <div class="acct-metrics">
         <div class="metric"><div class="k">剩余积分</div><div class="v">${fmt(a.points)}</div></div>
-        <div class="metric"><div class="k">今日签到</div><div class="v ${a.earned_today > 0 ? 'good' : 'dim'}">${a.earned_today == null ? '未知' : a.earned_today > 0 ? '+' + fmt(a.earned_today) : (a.signed ? '已签到' : '未签到')}</div></div>
+        <div class="metric"><div class="k">今日签到</div><div class="v ${a.earned_today > 0 ? 'good' : 'dim'}">${a.earned_today == null ? '未知' : a.earned_today > 0 ? '+' + fmt(a.earned_today) : (a.needs_manual ? '待手动领取' : (a.signed ? '已领取' : '未领取'))}</div></div>
         <div class="metric"><div class="k">今日请求</div><div class="v">${fmt(a.calls)}</div></div>
       </div>
       <div class="wins">

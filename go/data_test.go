@@ -89,7 +89,10 @@ func TestDataCheckinSingleflightUnionAndIdentity(t *testing.T) {
 	p := dataSetup(t, "A", "B")
 	var calls atomic.Int32
 	dataMock(t, func(r *http.Request) (*http.Response, error) {
-		calls.Add(1)
+		// 单飞去重针对的是签到入口这次请求；领取还会多打一次 prepare。
+		if strings.HasSuffix(r.URL.Path, "/setting_info") {
+			calls.Add(1)
+		}
 		return dataResponse(200, `{"code":0,"data":{}}`), nil
 	})
 	var wg sync.WaitGroup
@@ -109,8 +112,9 @@ func TestDataCheckinSingleflightUnionAndIdentity(t *testing.T) {
 	if err := checkinAccount(context.Background(), p, "B"); err != nil {
 		t.Fatal(err)
 	}
-	if len(signedToday()) != 2 {
-		t.Fatal("success union lost")
+	// 上游回 data:{} 表示今天没额度，记 settled 而不是 signed。
+	if len(settledToday()) != 2 {
+		t.Fatal("settled union lost")
 	}
 	if err := p.setAccounts([]byte(`{"phones":["A","C"]}`)); err != nil {
 		t.Fatal(err)
@@ -122,12 +126,12 @@ func TestDataCheckinSingleflightUnionAndIdentity(t *testing.T) {
 	handleAccountsList(w, httptest.NewRequest("GET", "/list", nil))
 	var result struct {
 		Accounts []struct {
-			Signed bool `json:"signed"`
+			Settled bool `json:"settled_today"`
 		}
 	}
 	json.Unmarshal(w.Body.Bytes(), &result)
-	if len(result.Accounts) != 2 || !result.Accounts[0].Signed || result.Accounts[1].Signed {
-		t.Fatal("per-account signed state incorrect")
+	if len(result.Accounts) != 2 || !result.Accounts[0].Settled || result.Accounts[1].Settled {
+		t.Fatal("per-account settled state incorrect")
 	}
 	ckMu.Lock()
 	ckLast.Date = bjNow().AddDate(0, 0, -1).Format("2006-01-02")

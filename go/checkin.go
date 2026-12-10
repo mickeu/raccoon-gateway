@@ -18,11 +18,15 @@ import (
 
 // 签到状态落盘：既避免重启后重复打扰上游，也用来判断今天谁漏了。
 type checkinRecord struct {
-	Date   string            `json:"date"`
-	Signed []string          `json:"signed"` // stable account IDs; legacy phone values are accepted
-	Failed []string          `json:"failed"`
-	At     string            `json:"at"`
-	Errors map[string]string `json:"errors,omitempty"`
+	Date    string             `json:"date"`
+	Signed  []string           `json:"signed"` // stable account IDs; legacy phone values are accepted
+	Failed  []string           `json:"failed"`
+	At      string             `json:"at"`
+	Errors  map[string]string  `json:"errors,omitempty"`
+	Manual  []string           `json:"manual,omitempty"`  // 今日需人工过验证码领取
+	Settled []string           `json:"settled,omitempty"` // 今日上游说没额度/已领，无需再动
+	Claimed map[string]float64 `json:"claimed,omitempty"` // 今日实际领到的积分
+	Probe   string             `json:"probe,omitempty"`   // "manual" = 验证码闸门已确认，当天别再试
 }
 
 var (
@@ -64,6 +68,29 @@ func normalizeCheckinIDs(r checkinRecord) checkinRecord {
 			out.Failed = append(out.Failed, id)
 		}
 	}
+	out.Manual = nil
+	for _, v := range r.Manual {
+		if id := toID(v); id != "" && !seen[id] {
+			seen[id] = true
+			out.Manual = append(out.Manual, id)
+		}
+	}
+	out.Settled = nil
+	for _, v := range r.Settled {
+		if id := toID(v); id != "" && !seen[id] {
+			seen[id] = true
+			out.Settled = append(out.Settled, id)
+		}
+	}
+	if len(out.Claimed) > 0 {
+		kept := map[string]float64{}
+		for id, pts := range out.Claimed {
+			if nid := toID(id); nid != "" {
+				kept[nid] = pts
+			}
+		}
+		out.Claimed = kept
+	}
 	return out
 }
 
@@ -91,8 +118,12 @@ func saveCheckin(r checkinRecord) error {
 	r = normalizeCheckinIDs(r)
 	seen := map[string]bool{}
 	if ckLast.Date == r.Date {
+		// 只继承「有领取记录」的 signed。旧版本只看 setting_info 成功就写
+		// signed，那份名单会把 manual / settled 全过滤掉，必须丢弃。
 		for _, id := range ckLast.Signed {
-			seen[id] = true
+			if _, ok := ckLast.Claimed[id]; ok {
+				seen[id] = true
+			}
 		}
 	}
 	for _, id := range r.Signed {
@@ -121,6 +152,58 @@ func saveCheckin(r checkinRecord) error {
 		}
 	}
 	sort.Strings(r.Failed)
+	// 人工领取名单：已被 signed 覆盖的不再算待办，同一业务日跨次调用要继承。
+	manual := map[string]string{}
+	if ckLast.Date == r.Date {
+		for _, id := range ckLast.Manual {
+			manual[id] = ckLast.Errors[id]
+		}
+	}
+	for _, id := range r.Manual {
+		manual[id] = r.Errors[id]
+	}
+	r.Manual = nil
+	for id, msg := range manual {
+		if !seen[id] {
+			r.Manual = append(r.Manual, id)
+			if r.Errors[id] == "" && msg != "" {
+				r.Errors[id] = msg
+			}
+		}
+	}
+	sort.Strings(r.Manual)
+	settled := map[string]bool{}
+	if ckLast.Date == r.Date {
+		for _, id := range ckLast.Settled {
+			settled[id] = true
+		}
+	}
+	for _, id := range r.Settled {
+		settled[id] = true
+	}
+	r.Settled = nil
+	for id := range settled {
+		if !seen[id] {
+			r.Settled = append(r.Settled, id)
+		}
+	}
+	sort.Strings(r.Settled)
+	if ckLast.Date == r.Date && len(ckLast.Claimed) > 0 {
+		merged := map[string]float64{}
+		for id, v := range ckLast.Claimed {
+			merged[id] = v
+		}
+		for id, v := range r.Claimed {
+			merged[id] = v
+		}
+		r.Claimed = merged
+	}
+	if r.Probe == "" && ckLast.Date == r.Date {
+		r.Probe = ckLast.Probe
+	}
+	if len(r.Errors) == 0 {
+		r.Errors = nil
+	}
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err == nil {
 		err = atomicWrite(ckPath(), b)
@@ -153,6 +236,107 @@ type checkinFlight struct {
 	err  error
 }
 
+// 今天需要人工过验证码领取的账号；同一天内不再重复撞上游。
+func manualToday() map[string]bool {
+	d := bjNow().Format("2006-01-02")
+	ckMu.Lock()
+	defer ckMu.Unlock()
+	out := map[string]bool{}
+	if ckLast.Date != d {
+		return out
+	}
+	for _, p := range ckLast.Manual {
+		out[p] = true
+	}
+	return out
+}
+
+// 今天各账号实际领取到的积分合计与明细。
+func claimedToday() (total float64, per map[string]float64) {
+	d := bjNow().Format("2006-01-02")
+	ckMu.Lock()
+	defer ckMu.Unlock()
+	per = map[string]float64{}
+	if ckLast.Date != d {
+		return 0, per
+	}
+	for id, v := range ckLast.Claimed {
+		per[id] = v
+		total += v
+	}
+	return total, per
+}
+
+func claimedTodayPer() map[string]float64 {
+	_, per := claimedToday()
+	return per
+}
+
+// 上游回「今天没额度/已领」的账号；同样不再重试。
+func settledToday() map[string]bool {
+	d := bjNow().Format("2006-01-02")
+	ckMu.Lock()
+	defer ckMu.Unlock()
+	out := map[string]bool{}
+	if ckLast.Date != d {
+		return out
+	}
+	for _, p := range ckLast.Settled {
+		out[p] = true
+	}
+	return out
+}
+
+// 领取失败计数：进程内即可，重启后重来也只多撞一次。
+var (
+	claimTryMu  sync.Mutex
+	claimTries  = map[string]int{}
+	claimTryDay string
+)
+
+func claimTryKey(day, id string) string {
+	claimTryMu.Lock()
+	defer claimTryMu.Unlock()
+	if claimTryDay != day {
+		claimTries = map[string]int{}
+		claimTryDay = day
+	}
+	return day + ":" + id
+}
+
+func claimTryCount(day, id string) int {
+	k := claimTryKey(day, id)
+	claimTryMu.Lock()
+	defer claimTryMu.Unlock()
+	return claimTries[k]
+}
+
+func claimTryBump(day, id string) {
+	k := claimTryKey(day, id)
+	claimTryMu.Lock()
+	defer claimTryMu.Unlock()
+	claimTries[k]++
+}
+
+// 当天账单里有正收入，就当这个号已经领到——人工领完不会通知网关。
+// 必须按业务日比对，隔夜的缓存不能被当成今天的入账。
+func claimedByIncome(id string) bool {
+	f := creditAccountFields(id)
+	return f.Income.Known && f.Income.Date == bjNow().Format("2006-01-02") && f.Income.Value > 0
+}
+
+// 当天已经确认要人工过验证码时，后续账号直接判 manual，不再各撞一次风控。
+func checkinClaim(ctx context.Context, token string) claimOutcome {
+	d := bjNow().Format("2006-01-02")
+	ckMu.Lock()
+	gated := ckLast.Date == d && ckLast.Probe == "manual"
+	ckMu.Unlock()
+	if gated {
+		return claimOutcome{State: claimManual, Msg: "今日需人工领取（验证码）"}
+	}
+	return claimDaily(ctx, token)
+}
+
 // One in-flight operation per stable account/day, sharing failures as well as success.
 func checkinAccount(ctx context.Context, p *Pool, phone string) (result error) {
 	if err := ctx.Err(); err != nil {
@@ -181,7 +365,22 @@ func checkinAccount(ctx context.Context, p *Pool, phone string) (result error) {
 		close(f.done)
 		checkinRunMu.Unlock()
 	}()
-	if signedToday()[id] {
+	// 旧的「已签到」记录不能当凭证：那份记录只看 setting_info 成功，
+	// 正是「显示已签、积分没涨」的来源。只有真入账过才跳过。
+	if _, ok := claimedTodayPer()[id]; ok {
+		return nil
+	}
+	if claimedByIncome(id) {
+		return nil
+	}
+	if manualToday()[id] {
+		return nil
+	}
+	if settledToday()[id] {
+		return nil
+	}
+	// 领取失败会每 10 分钟重来一次；一天撞两次上游就够了，别把 18 个号刷成风控目标。
+	if claimTryCount(day, id) >= 2 {
 		return nil
 	}
 	p.mu.Lock()
@@ -191,15 +390,36 @@ func checkinAccount(ctx context.Context, p *Pool, phone string) (result error) {
 		return fmt.Errorf("account removed")
 	}
 	tok, err := p.token(ctx, phone)
+	out := claimOutcome{State: claimFailed}
 	if err == nil {
-		err = checkinOne(ctx, tok)
+		// setting_info 照旧踩一脚：老账号、部分端上它仍会自动发放。
+		if err = checkinOne(ctx, tok); err == nil {
+			out = checkinClaim(ctx, tok)
+		}
 	}
 	rec := checkinRecord{Date: day, At: bjNow().Format("15:04:05")}
-	if err != nil {
+	switch {
+	case err != nil:
 		rec.Failed = []string{id}
 		rec.Errors = map[string]string{id: clip(err.Error(), 140)}
-	} else {
+	case out.State == claimGranted:
 		rec.Signed = []string{id}
+		rec.Claimed = map[string]float64{id: out.Points}
+		logf("领取 %s +%.0f 分", maskPhone(phone), out.Points)
+	case out.State == claimManual:
+		rec.Manual = []string{id}
+		rec.Errors = map[string]string{id: clip(out.Msg, 140)}
+		rec.Probe = "manual"
+		logf("领取 %s 需验证码：%s", maskPhone(phone), clip(out.Msg, 60))
+	case out.State == claimFailed:
+		rec.Failed = []string{id}
+		rec.Errors = map[string]string{id: clip(out.Msg, 140)}
+		logf("领取 %s 失败：%s", maskPhone(phone), clip(out.Msg, 80))
+	default: // already：上游说今天没额度/已领，别再重试
+		rec.Settled = []string{id}
+	}
+	if err == nil && out.State == claimFailed {
+		claimTryBump(day, id)
 	}
 	if saveErr := saveCheckin(rec); saveErr != nil {
 		return fmt.Errorf("checkin persistence: %w", saveErr)
@@ -229,7 +449,7 @@ func checkinLoop(ctx context.Context) {
 		return
 	}
 	for {
-		if bjNow().Hour() >= 8 && checkinStatus()["ok"] != true {
+		if bjNow().Hour() >= 8 && checkinStatus()["resolved"] != true {
 			runCheckin(ctx, false)
 		}
 		if !waitContext(ctx, 10*time.Minute) {
@@ -244,16 +464,35 @@ func checkinStatus() map[string]any {
 	if pool != nil {
 		phones = pool.phonesSnapshot()
 	}
-	signed := signedToday()
+	manual := manualToday()
+	settled := settledToday()
+	claimPer := claimedTodayPer()
 	missing := make([]string, 0, len(phones))
+	needs := make([]string, 0, len(phones))
+	granted, doneCount := 0, 0
 	for _, ph := range phones {
-		if !signed[accountID(ph)] {
-			missing = append(missing, maskPhone(ph))
+		id := accountID(ph)
+		// 只有「领到过」或「当天真有入账」才算已领；旧记录的 signed 不算凭证。
+		if claimPer[id] > 0 || claimedByIncome(id) {
+			granted++
+			doneCount++
+			continue
 		}
+		if manual[id] {
+			needs = append(needs, maskPhone(ph))
+			continue
+		}
+		if settled[id] {
+			doneCount++
+			continue
+		}
+		missing = append(missing, maskPhone(ph))
 	}
+	claimTotal, claimPer := claimedToday()
 	ckMu.Lock()
 	at := ckLast.At
 	date := ckLast.Date
+	probe := ckLast.Probe
 	errors := map[string]string{}
 	if date == bjNow().Format("2006-01-02") {
 		for id, e := range ckLast.Errors {
@@ -262,13 +501,21 @@ func checkinStatus() map[string]any {
 	}
 	ckMu.Unlock()
 	return map[string]any{
-		"date":      bjNow().Format("2006-01-02"),
-		"total":     len(phones),
-		"signed":    len(phones) - len(missing),
-		"missing":   missing,
-		"at":        at,
-		"last_date": date,
-		"errors":    errors,
-		"ok":        len(missing) == 0,
+		"date":           bjNow().Format("2006-01-02"),
+		"total":          len(phones),
+		"signed":         granted,
+		"settled":        doneCount - granted,
+		"missing":        missing,
+		"manual":         needs,
+		"manual_count":   len(needs),
+		"claimed_points": claimTotal,
+		"claimed":        claimPer,
+		"probe":          probe,
+		"at":             at,
+		"last_date":      date,
+		"errors":         errors,
+		// resolved：今天我们这边没活干了（含已判定要人工领的），用来停掉重试。
+		"resolved": len(missing) == 0,
+		"ok":       len(missing) == 0 && len(needs) == 0,
 	}
 }

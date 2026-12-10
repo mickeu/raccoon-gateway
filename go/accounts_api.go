@@ -78,20 +78,28 @@ func handleAccountsList(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]map[string]any, 0, len(accs))
 	var totCalls, totTok int64
+	needManual := manualToday()
+	settledSet := settledToday()
+	_, claimedPer := claimedToday()
 	for i, a := range accs {
 		uu := um[accountID(a.Phone)]
 		w := wins[accountID(a.Phone)]
+		acctID := accountID(a.Phone)
+		byIncome := claimedByIncome(acctID)
 		calls, toks, last := int64(0), int64(0), int64(0)
 		if uu != nil {
 			calls, toks, last = uu.Calls, uu.Tokens, uu.LastTs
 		}
-		earned, spent, known := creditAccountValues(accountID(a.Phone))
+		earned, spent, known := creditAccountValues(acctID)
 		out = append(out, map[string]any{
-			"i": i, "id": accountID(a.Phone), "phone": a.Masked, "tokenized": a.Points > 0,
-			"points":        creditNullable(creditAccountFields(accountID(a.Phone)).Balance),
-			"credit_fields": creditAccountFields(accountID(a.Phone)),
+			"i": i, "id": acctID, "phone": a.Masked, "tokenized": a.Points > 0,
+			"points":        creditNullable(creditAccountFields(acctID).Balance),
+			"credit_fields": creditAccountFields(acctID),
 			"status":        statusOf(a),
-			"signed":        signedToday()[accountID(a.Phone)],
+			"signed":        claimedPer[acctID] > 0 || byIncome,
+			"needs_manual":  needManual[acctID] && !byIncome,
+			"settled_today": settledSet[acctID],
+			"claimed_today": claimedPer[acctID],
 			"earned_today":  earned,
 			"spent_today":   spent,
 			"credit_known":  known,

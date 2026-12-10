@@ -159,7 +159,8 @@ func handleV2Overview(w http.ResponseWriter, r *http.Request) {
 	if pool != nil {
 		accs, _, _, _ = pool.accounts()
 	}
-	signed := panelSignedToday()
+	ckStat := checkinStatus()
+	signed, _ := ckStat["ok"].(bool)
 	writeJSON(w, 200, map[string]any{
 		"persistence":  usagePersistenceStatus(),
 		"service":      "RaccoonGW",
@@ -171,7 +172,13 @@ func handleV2Overview(w http.ResponseWriter, r *http.Request) {
 			"day": day, "prompt_tokens": p, "completion_tokens": c,
 			"cached_tokens": ca, "cost_points": 0, "calls": calls,
 		},
-		"checkin": map[string]any{"date": day, "done": signed},
+		"checkin": map[string]any{
+			"date": day, "done": signed,
+			"signed":  ckStat["signed"],
+			"total":   ckStat["total"],
+			"manual":  ckStat["manual_count"],
+			"claimed": ckStat["claimed_points"],
+		},
 	})
 }
 

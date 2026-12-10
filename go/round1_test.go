@@ -573,8 +573,15 @@ func TestRound1StaleAccountActionMustNotTargetReplacement(t *testing.T) {
 					if w.Code != 404 || len(targets) != 0 {
 						t.Fatal("removed ID targeted replacement")
 					}
-				} else if w.Code != 200 || !reflect.DeepEqual(targets, []string{"Bearer synthetic-A"}) {
-					t.Fatalf("stable action status=%d targets=%v", w.Code, targets)
+				} else if w.Code != 200 {
+					t.Fatalf("stable action status=%d", w.Code)
+				}
+				// 签到现在会打两次上游（setting_info + 领取 prepare），
+				// 要求的是每次都落在捕获的账号上，不是次数。
+				for _, tg := range targets {
+					if tg != "Bearer synthetic-A" {
+						t.Fatalf("stable action targets=%v", targets)
+					}
 				}
 			})
 		}
@@ -588,11 +595,12 @@ func TestRound1LegacyBoundIndexAndConcurrentReorder(t *testing.T) {
 			p.tokens["A"].Access = "synthetic-A"
 			p.tokens["B"].Access = "synthetic-B"
 			entered, release := make(chan struct{}), make(chan struct{})
+			var enteredOnce sync.Once
 			dataMock(t, func(r *http.Request) (*http.Response, error) {
 				if r.Header.Get("Authorization") != "Bearer synthetic-A" {
 					t.Error("replacement account targeted")
 				}
-				close(entered)
+				enteredOnce.Do(func() { close(entered) })
 				<-release
 				return dataResponse(200, `{"data":{"list":[]}}`), nil
 			})
