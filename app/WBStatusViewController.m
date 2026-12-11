@@ -326,10 +326,8 @@ static UIImage *WBPanelGlyph(CGFloat side, CGFloat gap, CGFloat lw) {
     if (![_runtimeMessageView.text isEqualToString:message]) _runtimeMessageView.text = message;
     _runtimeMessageView.hidden = message.length == 0;
     BOOL running = run.targetRunning;
-    NSString *uptime = nil;
-    if (running) uptime = run.ready ? [self uptimeText:WBG_Uptime()] : @"恢复中";
-    else if (WBServer.sharedServer.state != WBServerStateStopped) uptime = @"停止中";
-    [_powerPill applyRunning:running uptime:uptime];
+    // 电源药丸只表达开/关，不显示运行时长；计时留给下方保活药丸。
+    [_powerPill applyRunning:running uptime:nil];
 
     WBAudioKeepAlive *ka = [WBAudioKeepAlive sharedKeepAlive];
     BOOL wantKeep = [ka isEnabled];   // 用户意图，点了立刻变

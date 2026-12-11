@@ -828,7 +828,7 @@ func handlePanelAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "accounts": len(c.Phones), "revision": accountRevision(c.Raw)})
 }
 
-// phoneIndex 返回手机号掩码对应的账号下标；找不到返回 -1。
+// phoneIndex 返回脱敏手机号对应的账号下标；找不到返回 -1。
 func (p *Pool) phoneIndex(phone string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()

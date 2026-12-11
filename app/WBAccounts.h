@@ -6,7 +6,7 @@
 // 所以这里改账号一律「读全量 → 改 → 整份写回」，不依赖网关有没有增量接口。
 @interface WBAccounts : NSObject
 
-// 手机号掩码：138****8000。原号用于读写，展示只用掩码后的结果。
+// 手机号脱敏：138****8000。原号用于读写，展示只用脱敏后的结果。
 + (NSString *)mask:(NSString *)phone;
 
 // 从 raw JSON 里取手机号列表（兼容 phones:["138..."] 与 accounts:[{phone:...}] 两种写法）。

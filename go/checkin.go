@@ -417,10 +417,7 @@ func checkinAccount(ctx context.Context, p *Pool, phone string) (result error) {
 	if settledToday()[id] {
 		return nil
 	}
-	// 领取失败会每 10 分钟重来一次；一天撞两次上游就够了，别把 18 个号刷成风控目标。
-	if attemptCount(id) >= claimMaxAttempts {
-		return nil
-	}
+	// 重试不设上限：领到为止（Attempts 只做统计）。
 	p.mu.Lock()
 	present := p.phonePresentLocked(phone)
 	p.mu.Unlock()

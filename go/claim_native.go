@@ -97,7 +97,7 @@ func nativeClaim(ctx context.Context, id, phone, token string) (claimOutcome, bo
 		return claimOutcome{State: claimFailed, Msg: "enqueue: " + clip(err.Error(), 80)}, true
 	}
 	logf("领取 %s 交给 WebView 过验证码", maskPhone(phone))
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(120 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():

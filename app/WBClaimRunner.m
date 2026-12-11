@@ -16,7 +16,7 @@
 static NSString *const kClaimPage = @"https://xiaohuanxiong.com/work";
 static NSString *const kCookieDomain = @".xiaohuanxiong.com";
 static NSInteger const kTickMs = 2000;
-static NSInteger const kMaxTicks = 45;      // 90 秒上限
+static NSInteger const kMaxTicks = 65;      // 130 秒上限
 
 static void WKCookieStoreSetToken(WKHTTPCookieStore *store, NSString *token, void (^done)(void));
 
@@ -74,7 +74,7 @@ static NSString *const kClaimJS =
 "      onError:function(e){rej(new Error('captcha:'+e));}});"
 "    }catch(e){rej(e);}"
 "    setTimeout(function(){if(!param){try{btn.click();}catch(e){}}},600);"
-"    setTimeout(function(){if(!param)rej(new Error('captcha-timeout'));},35000);"
+"    setTimeout(function(){if(!param)rej(new Error('captcha-timeout'));},50000);"
 "   });"
 "   S('claim');"
 "   var c=await fetch('/api/web/points/v2/daily-claim',{method:'POST',credentials:'include',"
