@@ -499,8 +499,14 @@ func checkinLoop(ctx context.Context) {
 		return
 	}
 	for {
+		// 白天随时补；凌晨上游账单未同步，等 08:00 之后再跑。
 		if bjNow().Hour() >= 8 && checkinStatus()["resolved"] != true {
 			runCheckin(ctx, false)
+			// 还有漏网的就快点补：等 10 分钟再试，用户早上看到的就是「没签」。
+			if !waitContext(ctx, 3*time.Minute) {
+				return
+			}
+			continue
 		}
 		if !waitContext(ctx, 10*time.Minute) {
 			return

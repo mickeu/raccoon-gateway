@@ -74,7 +74,7 @@ static NSString *const kClaimJS =
 "      onError:function(e){rej(new Error('captcha:'+e));}});"
 "    }catch(e){rej(e);}"
 "    setTimeout(function(){if(!param){try{btn.click();}catch(e){}}},600);"
-"    setTimeout(function(){if(!param)rej(new Error('captcha-timeout'));},50000);"
+"    setTimeout(function(){if(!param)rej(new Error('captcha-timeout'));},35000);"
 "   });"
 "   S('claim');"
 "   var c=await fetch('/api/web/points/v2/daily-claim',{method:'POST',credentials:'include',"
